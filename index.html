@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claude Share Tracker</title>
+<style>
+  /* One column, a meter first, then the week by day, then every block. */
+  :root {
+    --bg: #f7f8fa; --panel: #ffffff; --fg: #17191c; --muted: #5d6470; --line: #dde1e7;
+    --ok: #1f8a5b; --warn: #b7791f; --bad: #c2412d; --accent: #3b5bdb; --track: #e7eaf0;
+    --serif: "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #131518; --panel: #1b1e22; --fg: #eceef1; --muted: #9aa2ad; --line: #2c3036;
+      --ok: #4cc38a; --warn: #e2a33b; --bad: #ef6b55; --accent: #7c95ff; --track: #2a2e34; color-scheme: dark; }
+  }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 var(--sans); }
+  main { max-width: 860px; margin: 0 auto; padding: 32px max(16px, env(safe-area-inset-left)) 48px; display: grid; gap: 32px; }
+  h1 { font: 400 clamp(28px, 6vw, 40px)/1.1 var(--serif); margin: 0; }
+  h2 { font-size: 17px; margin: 0 0 8px; }
+  .lede { font-size: 17px; margin: 8px 0 0; max-width: 62ch; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .num { font-variant-numeric: tabular-nums; }
+  .meter { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 20px; display: grid; gap: 14px; }
+  .head { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px 16px; }
+  .big { font: 400 clamp(34px, 8vw, 48px)/1 var(--serif); font-variant-numeric: tabular-nums; }
+  .of { color: var(--muted); font-size: 17px; }
+  .pill { font-size: 13px; padding: 2px 10px; border-radius: 99px; border: 1px solid currentColor; }
+  .bar { height: 18px; border-radius: 99px; background: var(--track); overflow: hidden; }
+  .bar i { display: block; height: 100%; border-radius: 99px; }
+  [data-state="ok"] { --state: var(--ok); } [data-state="near"] { --state: var(--warn); } [data-state="over"] { --state: var(--bad); }
+  .pill, .bar i { color: var(--state); background-color: transparent; }
+  .bar i { background: var(--state); }
+  .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; }
+  .facts b { display: block; font-size: 17px; font-variant-numeric: tabular-nums; }
+  .days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; align-items: end; height: 220px; position: relative; border-bottom: 1px solid var(--line); }
+  .day { display: grid; align-content: end; justify-items: center; gap: 4px; height: 100%; min-width: 0; }
+  .day span { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .day i { display: block; width: 70%; border-radius: 4px 4px 0 0; background: var(--accent); min-height: 1px; }
+  .day.future i { background: var(--track); }
+  .pace { position: absolute; left: 0; right: 0; border-top: 2px dashed var(--muted); opacity: .6; }
+  .pace span { position: absolute; right: 0; top: -20px; font-size: 12px; color: var(--muted); }
+  .labels { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; text-align: center; font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 7px 12px 7px 0; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--muted); font-size: 13px; font-weight: 600; }
+  .r { text-align: right; }
+  tr.out td { color: var(--muted); }
+  details { border-top: 1px solid var(--line); padding-top: 12px; }
+  summary { cursor: pointer; font-weight: 600; }
+  code { font-size: 13px; background: var(--panel); border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; }
+  .error { color: var(--bad); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Claude Share Tracker</h1>
+    <p class="lede" id="summary">Loading usage…</p>
+  </header>
+
+  <section class="meter" id="meter" hidden>
+    <div class="head"><h2>My share of this week</h2><span class="pill" id="pill"></span></div>
+    <div><span class="big" id="used"></span> <span class="of" id="of"></span></div>
+    <div class="bar" id="bar" role="img"><i id="fill"></i></div>
+    <div class="facts" id="facts"></div>
+  </section>
+
+  <section id="week" hidden>
+    <h2>Cost per day this week</h2>
+    <div class="days" id="days"></div>
+    <div class="labels" id="labels"></div>
+  </section>
+
+  <section id="log" hidden>
+    <h2>Every 5-hour block</h2>
+    <p class="muted">As ccusage reports it, newest first. Tokens in thousands (k) or millions (M). Greyed rows are from earlier weeks.</p>
+    <div class="scroll"><table>
+      <thead><tr><th>Started</th><th>Last use</th><th>Models</th><th class="r">Input</th><th class="r">Output</th><th class="r">Cache write</th><th class="r">Cache read</th><th class="r">Total tokens</th><th class="r">Cost</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table></div>
+  </section>
+
+  <details>
+    <summary>How the numbers work</summary>
+    <ul>
+      <li><b>Whose usage.</b> One person, on one machine, with only the shared account logged in there. <code>track.mjs</code> reads that machine's Claude Code logs with ccusage.</li>
+      <li><b>What a dollar means.</b> What the same tokens would cost on Anthropic's pay-per-use API. A yardstick, not a bill.</li>
+      <li><b>The limit.</b> Set in <code>config.json</code>. Anthropic does not publish it in dollars, so it is an estimate.</li>
+      <li><b>The week.</b> Starts at the reset time in <code>config.json</code>, lasts 7 days. A 5-hour block counts, whole, at its start time.</li>
+      <li><b>Updates.</b> Each time the owner runs <code>node track.mjs --push</code>.</li>
+    </ul>
+  </details>
+</main>
+
+<script>
+  const DAY = 864e5, WEEK = 7 * DAY, NEAR = 0.8;
+  const $ = (id) => document.getElementById(id);
+  const money2 = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+  const money0 = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
+  const when = (d) => d.toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const hm = (d) => d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  const dayName = (d) => d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric' });
+  const tok = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n);
+  const stateOf = (f) => (f >= 1 ? 'over' : f >= NEAR ? 'near' : 'ok');
+  const words = { ok: 'On track', near: 'Close to my share', over: 'Over my share' };
+  function el(tag, text, cls) { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; }
+
+  async function load() {
+    const [cfg, csv] = await Promise.all([
+      fetch('config.json', { cache: 'no-store' }).then((r) => r.json()),
+      fetch('data/blocks.csv', { cache: 'no-store' }).then((r) => (r.ok ? r.text() : '')),
+    ]);
+    const lines = csv.trim().split(/\r?\n/);
+    const cols = (lines.shift() || '').split(',');
+    const blocks = lines.map((l) => { const v = l.split(','); const o = {}; cols.forEach((c, i) => { o[c] = v[i]; }); return o; })
+      .map((b) => ({ ...b, t: new Date(b.start), e: new Date(b.end), cost: Number(b.cost) }))
+      .filter((b) => !Number.isNaN(b.t.getTime()) && Number.isFinite(b.cost));
+    render(cfg, blocks);
+  }
+
+  function render(cfg, blocks) {
+    const limit = Number(cfg.weeklyLimitUsd) > 0 ? Number(cfg.weeklyLimitUsd) : 4000;
+    const share = Number(cfg.share) > 0 ? Number(cfg.share) : 0.5;
+    const mine = limit * share;
+    const reset = new Date(cfg.weekReset);
+    if (Number.isNaN(reset.getTime())) { $('summary').textContent = 'Set "weekReset" in config.json to start the bar.'; return; }
+    const now = Date.now();
+    const start = reset.getTime() + Math.floor((now - reset.getTime()) / WEEK) * WEEK, end = start + WEEK;
+    const inWeek = blocks.filter((b) => b.t.getTime() >= start && b.t.getTime() < end);
+    const used = inWeek.reduce((a, b) => a + b.cost, 0);
+    const f = used / mine, st = stateOf(f);
+    const lastUse = blocks.reduce((m, b) => (b.e > m ? b.e : m), new Date(0));
+    const elapsed = (now - start) / DAY;
+
+    $('summary').textContent = `This week I used ${money2.format(used)} of my ${money0.format(mine)} share (${Math.round(f * 100)} %). The week resets ${when(new Date(end))}.`;
+    $('meter').hidden = $('week').hidden = $('log').hidden = false;
+    $('meter').dataset.state = st;
+    $('pill').textContent = words[st]; $('pill').dataset.state = st;
+    $('used').textContent = money2.format(used);
+    $('of').textContent = `of ${money0.format(mine)} (${Math.round(share * 100)} % of ${money0.format(limit)})`;
+    $('bar').dataset.state = st; $('bar').setAttribute('aria-label', `${Math.round(f * 100)} percent of my share used`);
+    $('fill').style.width = `${Math.min(100, f * 100)}%`;
+
+    const hoursLeft = Math.max(0, (end - now) / 36e5);
+    const facts = [
+      ['Left of my share', money2.format(Math.max(0, mine - used))],
+      ['Resets in', hoursLeft >= 24 ? `${Math.floor(hoursLeft / 24)} d ${Math.round(hoursLeft % 24)} h` : `${Math.round(hoursLeft)} h`],
+      ['Week at this pace', elapsed >= 1 ? money0.format((used / elapsed) * 7) : 'after day 1'],
+      ['Last usage in data', lastUse.getTime() ? when(lastUse) : 'none'],
+    ];
+    $('facts').replaceChildren(...facts.map(([k, v]) => { const d = el('div'); d.append(el('span', k, 'muted'), el('b', v)); return d; }));
+
+    const days = Array.from({ length: 7 }, (_, i) => ({ t: new Date(start + i * DAY), cost: 0 }));
+    for (const b of inWeek) days[Math.floor((b.t.getTime() - start) / DAY)].cost += b.cost;
+    const pace = mine / 7, top = Math.max(pace, ...days.map((d) => d.cost), 1) * 1.15;
+    const box = $('days');
+    box.replaceChildren(...days.map((d) => {
+      const c = el('div', null, 'day' + (d.t.getTime() > now ? ' future' : ''));
+      const bar = el('i'); bar.style.height = `${(d.cost / top) * 85}%`;
+      c.append(el('span', d.cost ? money0.format(d.cost) : ''), bar);
+      c.title = `${dayName(d.t)}: ${money2.format(d.cost)}`;
+      return c;
+    }));
+    const line = el('div', null, 'pace'); line.style.bottom = `${(pace / top) * 85}%`;
+    line.append(el('span', `Even pace ${money0.format(pace)} a day`)); box.append(line);
+    $('labels').replaceChildren(...days.map((d) => el('span', dayName(d.t))));
+
+    const rows = blocks.slice().sort((a, b) => b.t - a.t).map((b) => {
+      const tr = el('tr', null, b.t.getTime() >= start && b.t.getTime() < end ? '' : 'out');
+      const n = (k) => tok(Number(b[k]) || 0);
+      tr.append(el('td', when(b.t)), el('td', Number.isNaN(b.e.getTime()) ? '' : hm(b.e)), el('td', (b.models || '').replaceAll('claude-', '')),
+        el('td', n('input'), 'r'), el('td', n('output'), 'r'), el('td', n('cacheWrite'), 'r'), el('td', n('cacheRead'), 'r'),
+        el('td', n('total'), 'r'), el('td', money2.format(b.cost), 'r'));
+      return tr;
+    });
+    $('rows').replaceChildren(...rows);
+  }
+
+  load().catch((e) => { $('summary').textContent = `Could not load config.json or data/blocks.csv: ${e.message}`; $('summary').className = 'lede error'; });
+</script>
+</body>
+</html>

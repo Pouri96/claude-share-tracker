@@ -2,7 +2,9 @@
 // Your own Claude Code consumption on this machine, per day, with a projection
 // of your weekly total at your current pace.
 //
-//   node track.mjs
+//   node track.mjs           show this week in the terminal, update data/*.csv
+//   node track.mjs --push    same, then commit and push data/*.csv (GitHub Pages tracker)
+//   node track.mjs --line    same, then print the paste line for a Claude artifact copy
 //
 // Each run also saves the daily totals to data/daily.csv, so a history builds up.
 // Needs Node 18+ and network access once (npx fetches ccusage).
@@ -103,14 +105,30 @@ if (elapsed >= 1) {
 } else {
   console.log('Projected week:    shown after the first full day of the week');
 }
-if (Number(cfg.myWeeklyBudgetUsd) > 0) {
-  const b = Number(cfg.myWeeklyBudgetUsd);
-  console.log(`Your budget:       ${usd(b)}, used ${(100 * week / b).toFixed(0)} %, left ${usd(Math.max(0, b - week))}`);
+const budget = Number(cfg.myWeeklyBudgetUsd) > 0 ? Number(cfg.myWeeklyBudgetUsd)
+  : Number(cfg.weeklyLimitUsd) > 0 ? Number(cfg.weeklyLimitUsd) * (Number(cfg.share) > 0 ? Number(cfg.share) : 0.5) : 0;
+if (budget > 0) {
+  console.log(`Your share:        ${usd(budget)}, used ${(100 * week / budget).toFixed(0)} %, left ${usd(Math.max(0, budget - week))}`);
 }
 console.log('Costs are API-equivalent dollars from ccusage, Claude Code on this machine only.');
 
-// One line to paste into the tracker page: every 5-hour block of the last 8 days.
+// --push: commit the data files and push, so the GitHub Pages tracker updates.
+if (process.argv.includes('--push')) {
+  const git = (...a) => execFileSync('git', a, { cwd: here, encoding: 'utf8' });
+  git('add', 'data/blocks.csv', 'data/daily.csv');
+  if (git('diff', '--cached', '--name-only').trim()) {
+    git('commit', '-q', '-m', `📊 Usage: report ${now.toISOString().slice(0, 16).replace('T', ' ')} UTC`);
+    git('push', '-q');
+    console.log('\nPushed. The tracker page shows it within a minute or two.');
+  } else {
+    console.log('\nNothing new to push.');
+  }
+}
+
+// One line to paste into a Claude artifact copy of the tracker (optional).
 // Pasting again is safe: a block that was already reported is overwritten, not added twice.
-const recent = rows.filter((r) => now - new Date(r.start) < 8 * DAY);
-console.log('\nPaste this line into the tracker page (Report box):\n');
-console.log('claude-usage-v2 ' + JSON.stringify(recent.map((r) => COLS.map((c) => r[c]))));
+if (process.argv.includes('--line')) {
+  const recent = rows.filter((r) => now - new Date(r.start) < 8 * DAY);
+  console.log('\nPaste this line into the Claude tracker page (Daily report box):\n');
+  console.log('claude-usage-v2 ' + JSON.stringify(recent.map((r) => COLS.map((c) => r[c]))));
+}
