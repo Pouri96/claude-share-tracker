@@ -22,7 +22,7 @@ The bar on the page then shows how much of your 50 % of the weekly limit you use
 ## Every day
 
 1. `node track.mjs`
-2. Copy the last line. It starts with `claude-usage-v1`.
+2. Copy the last line. It starts with `claude-usage-v2`.
 3. Paste it into **Daily report** on the page and press **Save report**.
 
 Missed a day? No problem. The line covers the last 8 days, and pasting the same usage twice never counts it twice.
@@ -63,5 +63,17 @@ On **Max (5x)**, two separate weeks ran out of the limit at almost the same cost
 | `track.mjs` | Reads your Claude Code logs with [ccusage](https://github.com/ryoppippi/ccusage), prints this week per day, and prints the line for the page. |
 | `config.json` | `weekReset` for the terminal summary. `myWeeklyBudgetUsd` (optional) prints your budget in the terminal too. `ccusageVersion` is pinned to 19 (ccusage 20.0.x has a monthly aggregation bug, issue 1097). |
 | `data/daily.csv` | Your cost per day, kept up to date on each run. |
+| `data/blocks.csv` | One row per 5-hour block with every important ccusage field (table below). |
+
+### Columns of `data/blocks.csv` (also the table on the page)
+
+| Column | Meaning |
+|---|---|
+| `start`, `end` | When the 5-hour block started, and your last message in it (UTC). |
+| `cost` | API-equivalent dollars for the block. |
+| `input`, `output` | New input tokens you sent, and tokens Claude wrote. |
+| `cacheWrite`, `cacheRead` | Tokens written to the prompt cache, and tokens read back from it. Cache read is your conversation resent each turn, and usually most of the total. |
+| `total` | All four token counts added. |
+| `models` | The models used in the block. |
 
 The tracker page is private until you share it. People you share it with see the bar. Only people with edit access can report or change the limit.

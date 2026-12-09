@@ -62,6 +62,34 @@ const days = [...hist.keys()].sort();
 mkdirSync(dirname(CSV), { recursive: true });
 writeFileSync(CSV, 'date,cost\n' + days.map((d) => `${d},${hist.get(d).toFixed(2)}`).join('\n') + '\n');
 
+// One row per 5-hour block with every important ccusage field, merged into data/blocks.csv.
+const row = (b) => {
+  const t = b.tokenCounts ?? {};
+  return {
+    start: new Date(b.startTime).toISOString(),
+    end: new Date(b.actualEndTime ?? b.endTime).toISOString(),
+    cost: Number(b.costUSD.toFixed(4)),
+    input: t.inputTokens ?? 0,
+    output: t.outputTokens ?? 0,
+    cacheWrite: t.cacheCreationInputTokens ?? 0,
+    cacheRead: t.cacheReadInputTokens ?? 0,
+    total: b.totalTokens ?? 0,
+    models: (b.models ?? []).join(' '),
+  };
+};
+const COLS = ['start', 'end', 'cost', 'input', 'output', 'cacheWrite', 'cacheRead', 'total', 'models'];
+const BCSV = join(here, 'data', 'blocks.csv');
+const byStart = new Map();
+if (existsSync(BCSV)) {
+  for (const line of readFileSync(BCSV, 'utf8').split(/\r?\n/).slice(1)) {
+    const v = line.split(',');
+    if (v.length === COLS.length) byStart.set(v[0], line);
+  }
+}
+const rows = blocks.filter((b) => !b.isGap && b.costUSD).map(row);
+for (const r of rows) byStart.set(r.start, COLS.map((c) => r[c]).join(','));
+writeFileSync(BCSV, COLS.join(',') + '\n' + [...byStart.keys()].sort().map((k) => byStart.get(k)).join('\n') + '\n');
+
 // Report.
 console.log(`Week since ${ymd(weekStart)} ${pad(weekStart.getHours())}:${pad(weekStart.getMinutes())}`);
 for (let t = new Date(weekStart.getFullYear(), weekStart.getMonth(), weekStart.getDate()); t <= now; t = new Date(t.getFullYear(), t.getMonth(), t.getDate() + 1)) {
@@ -83,6 +111,6 @@ console.log('Costs are API-equivalent dollars from ccusage, Claude Code on this 
 
 // One line to paste into the tracker page: every 5-hour block of the last 8 days.
 // Pasting again is safe: a block that was already reported is overwritten, not added twice.
-const recent = blocks.filter((b) => !b.isGap && b.costUSD && now - new Date(b.startTime) < 8 * DAY);
+const recent = rows.filter((r) => now - new Date(r.start) < 8 * DAY);
 console.log('\nPaste this line into the tracker page (Report box):\n');
-console.log('claude-usage-v1 ' + recent.map((b) => `${new Date(b.startTime).toISOString()}=${b.costUSD.toFixed(2)}`).join(' '));
+console.log('claude-usage-v2 ' + JSON.stringify(recent.map((r) => COLS.map((c) => r[c]))));
