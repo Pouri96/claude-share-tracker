@@ -32,7 +32,7 @@ Live example: https://pouri96.github.io/claude-share-tracker/
 
 1. `node track.mjs --push`
 
-Missed days are filled in by the next run. A block reported twice is never counted twice.
+Missed days are filled in by the next run. An entry reported twice is never counted twice.
 
 ## What the numbers mean
 
@@ -41,7 +41,7 @@ Missed days are filled in by the next run. A block reported twice is never count
 | Cost ($) | What the same tokens would cost on Anthropic's pay-per-use API. **Not** what you pay. A yardstick for usage. |
 | Weekly limit | The plan's full weekly limit in those same dollars. Anthropic does not publish it, so it is an estimate. |
 | My share | `share` × the weekly limit. The bar is amber at 80 % of it and red at 100 %. |
-| Week | Starts at `weekReset`, lasts 7 days, repeats by itself. A 5-hour usage block counts, whole, at its start time. |
+| Week | Starts at `weekReset`, lasts 7 days, repeats by itself. A usage-log entry counts, whole, at its start time. |
 | Week at this pace | This week's cost so far, divided by the days elapsed, times 7. |
 
 ## How to estimate your weekly limit
@@ -72,19 +72,19 @@ Measured on **Max (5x)**, in two separate weeks:
 | `index.html` | The tracker page. Reads `config.json` and `data/blocks.csv`, no build step, no libraries. |
 | `track.mjs` | Reads your Claude Code logs with [ccusage](https://github.com/ryoppippi/ccusage), prints this week in the terminal, updates `data/`. `--push` commits and pushes `data/`. `--line` prints a paste line for a Claude artifact copy. |
 | `config.json` | `weekReset`, `weeklyLimitUsd`, `share`, and `ccusageVersion` (pinned to 19: ccusage 20.0.x has a monthly aggregation bug, issue 1097). |
-| `data/blocks.csv` | One row per 5-hour block (columns below). |
+| `data/blocks.csv` | The usage log, one row per entry (columns below). |
 | `data/daily.csv` | Cost per day. |
 
 ### Columns of `data/blocks.csv` (also the table on the page)
 
 | Column | Meaning |
 |---|---|
-| `start`, `end` | When the 5-hour block started, and the last message in it (UTC). |
-| `cost` | API-equivalent dollars for the block. |
+| `start`, `end` | When the entry started, and its last message (UTC). |
+| `cost` | API-equivalent dollars for the entry. |
 | `input`, `output` | New input tokens sent, and tokens Claude wrote. |
 | `cacheWrite`, `cacheRead` | Tokens written to the prompt cache, and tokens read back from it. Cache read is the conversation resent each turn, usually most of the total. |
 | `total` | All four token counts added. |
-| `models` | The models used in the block. |
+| `models` | The models used in the entry. |
 
 ## Privacy
 

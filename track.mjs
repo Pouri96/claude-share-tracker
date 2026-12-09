@@ -41,7 +41,7 @@ const npxArgs = ['npx', '-y', `ccusage@${version}`, 'blocks', '--json', '--since
 const [cmd, args] = process.platform === 'win32' ? ['cmd.exe', ['/d', '/s', '/c', ...npxArgs]] : [npxArgs[0], npxArgs.slice(1)];
 const blocks = JSON.parse(execFileSync(cmd, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })).blocks ?? [];
 
-// Cost per local day and this week's total. A 5-hour block counts, whole, at its start time.
+// Cost per local day and this week's total. A usage entry counts, whole, at its start time.
 const daily = new Map();
 let week = 0;
 for (const b of blocks) {
@@ -64,7 +64,7 @@ const days = [...hist.keys()].sort();
 mkdirSync(dirname(CSV), { recursive: true });
 writeFileSync(CSV, 'date,cost\n' + days.map((d) => `${d},${hist.get(d).toFixed(2)}`).join('\n') + '\n');
 
-// One row per 5-hour block with every important ccusage field, merged into data/blocks.csv.
+// One row per usage entry with every important ccusage field, merged into data/blocks.csv.
 const row = (b) => {
   const t = b.tokenCounts ?? {};
   return {
@@ -126,7 +126,7 @@ if (process.argv.includes('--push')) {
 }
 
 // One line to paste into a Claude artifact copy of the tracker (optional).
-// Pasting again is safe: a block that was already reported is overwritten, not added twice.
+// Pasting again is safe: an entry that was already reported is overwritten, not added twice.
 if (process.argv.includes('--line')) {
   const recent = rows.filter((r) => now - new Date(r.start) < 8 * DAY);
   console.log('\nPaste this line into the Claude tracker page (Daily report box):\n');
