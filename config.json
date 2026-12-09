@@ -1,6 +1,5 @@
 {
-  "who": "Me",
-  "weekReset": null,
-  "share": 0.5,
+  "weekReset": "2026-12-04T07:00",
+  "myWeeklyBudgetUsd": null,
   "ccusageVersion": "19"
 }

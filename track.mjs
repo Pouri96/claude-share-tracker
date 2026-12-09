@@ -1,80 +1,88 @@
 #!/usr/bin/env node
-// Tracks your own Claude Code spend for the current weekly window and estimates
-// the account's weekly cap, so you can stop at your half without knowing the
-// other person's usage.
+// Your own Claude Code consumption on this machine, per day, with a projection
+// of your weekly total at your current pace.
 //
-//   node track.mjs            show your cost this week and the saved cap estimate
-//   node track.mjs 37         same, and record "the account shows 37 % used"
+//   node track.mjs
 //
+// Each run also saves the daily totals to data/daily.csv, so a history builds up.
 // Needs Node 18+ and network access once (npx fetches ccusage).
 // ccusage: https://github.com/ryoppippi/ccusage (MIT), `blocks --json`.
 import { execFileSync } from 'node:child_process';
-import { readFileSync, appendFileSync, existsSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const CSV = join(here, 'data', 'readings.csv');
+const CSV = join(here, 'data', 'daily.csv');
 const cfg = JSON.parse(readFileSync(join(here, 'config.json'), 'utf8'));
-const WEEK = 7 * 24 * 3600 * 1000;
-
-const reset = new Date(cfg.weekReset);
-if (!cfg.weekReset || Number.isNaN(reset.getTime())) {
-  console.error('Set "weekReset" in config.json to the time your weekly limit last reset,\n' +
-    'for example "2026-12-07T10:00" (local time). /usage shows "Resets <day> <time>".');
-  process.exit(1);
-}
-const now = new Date();
-if (now < reset) { console.error('"weekReset" is in the future.'); process.exit(1); }
-const weekStart = new Date(reset.getTime() + Math.floor((now - reset) / WEEK) * WEEK);
+const DAY = 24 * 3600 * 1000;
+const WEEK = 7 * DAY;
 const pad = (n) => String(n).padStart(2, '0');
 const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const since = new Date(weekStart.getTime() - 24 * 3600 * 1000);
+const usd = (x) => `$${x.toFixed(2)}`;
 
-// ccusage 19 on purpose: 20.0.x has a monthly aggregation bug (ccusage issue 1097).
+// Week start: the reset time in config.json if set, else Monday 00:00 local.
+const now = new Date();
+let weekStart;
+const reset = cfg.weekReset ? new Date(cfg.weekReset) : null;
+if (reset && !Number.isNaN(reset.getTime()) && reset <= now) {
+  weekStart = new Date(reset.getTime() + Math.floor((now - reset) / WEEK) * WEEK);
+} else {
+  weekStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7));
+}
+
+// Fetch 30 days so the history file fills in, not only this week.
+const since = new Date(now.getTime() - 30 * DAY);
 const version = String(cfg.ccusageVersion ?? '19');
 if (!/^[0-9a-z.-]+$/.test(version)) { console.error('Bad ccusageVersion in config.json.'); process.exit(1); }
 const npxArgs = ['npx', '-y', `ccusage@${version}`, 'blocks', '--json', '--since', ymd(since).replaceAll('-', '')];
 const [cmd, args] = process.platform === 'win32' ? ['cmd.exe', ['/d', '/s', '/c', ...npxArgs]] : [npxArgs[0], npxArgs.slice(1)];
-const out = execFileSync(cmd, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-const blocks = JSON.parse(out).blocks ?? [];
+const blocks = JSON.parse(execFileSync(cmd, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })).blocks ?? [];
 
-// A 5-hour block that straddles the reset is counted for its share after the reset.
-let cost = 0;
+// Cost per local day and this week's total. A 5-hour block counts, whole, at its start time.
+const daily = new Map();
+let week = 0;
 for (const b of blocks) {
-  if (b.isGap) continue;
-  const s = new Date(b.startTime).getTime();
-  const e = new Date(b.endTime).getTime();
-  const from = Math.max(s, weekStart.getTime());
-  if (e <= from) continue;
-  cost += (b.costUSD ?? 0) * Math.min(1, (e - from) / (e - s));
+  if (b.isGap || !b.costUSD) continue;
+  const s = new Date(b.startTime);
+  daily.set(ymd(s), (daily.get(ymd(s)) ?? 0) + b.costUSD);
+  if (s >= weekStart) week += b.costUSD;
 }
 
-const pctArg = process.argv[2];
-const pct = pctArg === undefined ? null : Number(pctArg);
-if (pct !== null && !(pct > 0 && pct <= 100)) {
-  console.error('The account percentage must be a number above 0 and up to 100.');
-  process.exit(1);
+// Merge into the history file: fresh values replace old ones for the same day.
+const hist = new Map();
+if (existsSync(CSV)) {
+  for (const line of readFileSync(CSV, 'utf8').split(/\r?\n/).slice(1)) {
+    const [d, c] = line.split(',');
+    if (d && Number.isFinite(Number(c))) hist.set(d, Number(c));
+  }
 }
+for (const [d, c] of daily) hist.set(d, c);
+const days = [...hist.keys()].sort();
+mkdirSync(dirname(CSV), { recursive: true });
+writeFileSync(CSV, 'date,cost\n' + days.map((d) => `${d},${hist.get(d).toFixed(2)}`).join('\n') + '\n');
 
-if (!existsSync(CSV)) writeFileSync(CSV, 'at,who,pct,cost,weekStart\n');
-const iso = now.toISOString();
-const week = ymd(weekStart);
-if (pct !== null) appendFileSync(CSV, `${iso},${cfg.who},${pct},${cost.toFixed(2)},${week}\n`);
-
-// Cap estimate: every reading gives cap >= cost / (pct / 100). The largest one is kept.
-const rows = readFileSync(CSV, 'utf8').trim().split('\n').slice(1).map((l) => l.split(','));
-const bound = Math.max(0, ...rows.map((r) => Number(r[3]) / (Number(r[2]) / 100)).filter(Number.isFinite));
-const share = cfg.share ?? 0.5;
-
-console.log(`Week since ${week}: your cost $${cost.toFixed(2)} (API-equivalent, from ccusage)`);
-if (bound > 0) {
-  const budget = bound * share;
-  console.log(`Cap estimate (at least): $${bound.toFixed(0)} per week`);
-  console.log(`Your ${Math.round(share * 100)} % budget: $${budget.toFixed(0)}, used ${(100 * cost / budget).toFixed(0)} %, left $${Math.max(0, budget - cost).toFixed(2)}`);
+// Report.
+console.log(`Week since ${ymd(weekStart)} ${pad(weekStart.getHours())}:${pad(weekStart.getMinutes())}`);
+for (let t = new Date(weekStart.getFullYear(), weekStart.getMonth(), weekStart.getDate()); t <= now; t = new Date(t.getFullYear(), t.getMonth(), t.getDate() + 1)) {
+  const d = ymd(t);
+  console.log(`  ${d}  ${usd(hist.get(d) ?? 0).padStart(10)}`);
+}
+const elapsed = (now - weekStart) / DAY;
+console.log(`This week so far:  ${usd(week)}`);
+if (elapsed >= 1) {
+  console.log(`Projected week:    ${usd(week / elapsed * 7)} at your pace so far (${usd(week / elapsed)} per day)`);
 } else {
-  console.log('No cap estimate yet. Read the account usage in /usage and run: node track.mjs <percent>');
+  console.log('Projected week:    shown after the first full day of the week');
 }
-if (pct !== null) {
-  console.log(`\nSaved to data/readings.csv. Enter on the page:\n  who ${cfg.who} | account ${pct} % | cost ${cost.toFixed(2)} | week ${week}`);
+if (Number(cfg.myWeeklyBudgetUsd) > 0) {
+  const b = Number(cfg.myWeeklyBudgetUsd);
+  console.log(`Your budget:       ${usd(b)}, used ${(100 * week / b).toFixed(0)} %, left ${usd(Math.max(0, b - week))}`);
 }
+console.log('Costs are API-equivalent dollars from ccusage, Claude Code on this machine only.');
+
+// One line to paste into the tracker page: every 5-hour block of the last 8 days.
+// Pasting again is safe: a block that was already reported is overwritten, not added twice.
+const recent = blocks.filter((b) => !b.isGap && b.costUSD && now - new Date(b.startTime) < 8 * DAY);
+console.log('\nPaste this line into the tracker page (Report box):\n');
+console.log('claude-usage-v1 ' + recent.map((b) => `${new Date(b.startTime).toISOString()}=${b.costUSD.toFixed(2)}`).join(' '));
