@@ -26,6 +26,8 @@ Live example: https://pouri96.github.io/claude-share-tracker/
 6. **Run** `node track.mjs --push`. The first run fetches `ccusage`, about 30 seconds.
 7. **Open** `https://<your-user>.github.io/claude-share-tracker/`. Share that link with whoever should see your bar.
 
+**Change the reset time later?** Open the page → **Weekly limit** → set the date and time → **Save**. The week counts from that reset at once, in your browser. To make it the default for everyone, press **Copy for config.json**, paste it into `config.json` and push.
+
 ## Every day
 
 1. `node track.mjs --push`
