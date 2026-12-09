@@ -53,6 +53,16 @@
   summary { cursor: pointer; font-weight: 600; }
   code { font-size: 13px; background: var(--panel); border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; }
   .error { color: var(--bad); }
+  .form { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; align-items: end; }
+  .form label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+  .form input { font: inherit; color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; min-width: 0; }
+  .buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+  .btn { font: inherit; font-weight: 600; padding: 8px 16px; border-radius: 8px; border: 1px solid var(--fg); background: var(--fg); color: var(--bg); cursor: pointer; }
+  .btn.ghost { background: transparent; color: var(--fg); }
+  .btn:focus-visible, .form input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .msg { min-height: 1.5em; margin: 8px 0 0; }
+  .msg.ok { color: var(--ok); }
+  pre { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font-size: 13px; overflow-x: auto; }
 </style>
 </head>
 <body>
@@ -82,6 +92,30 @@
       <thead><tr><th>Started</th><th>Last use</th><th>Models</th><th class="r">Input</th><th class="r">Output</th><th class="r">Cache write</th><th class="r">Cache read</th><th class="r">Total tokens</th><th class="r">Cost</th></tr></thead>
       <tbody id="rows"></tbody>
     </table></div>
+  </section>
+
+  <section>
+    <h2>Weekly limit</h2>
+    <p class="muted" id="f-source"></p>
+    <form id="settings" class="form" novalidate>
+      <label>Weekly limit resets at (any past reset, your local time)
+        <input id="f-reset" type="datetime-local">
+      </label>
+      <label>Full weekly limit ($, API-equivalent)
+        <input id="f-limit" type="number" inputmode="decimal" min="1" step="any">
+      </label>
+      <label>My share (%)
+        <input id="f-share" type="number" inputmode="decimal" min="1" max="100" step="any">
+      </label>
+      <div class="buttons">
+        <button type="submit" class="btn">Save</button>
+        <button type="button" class="btn ghost" id="f-default">Use config.json</button>
+      </div>
+    </form>
+    <p class="msg" id="f-msg" role="status"></p>
+    <p class="muted">Saved here, the values apply in this browser only. To make them the default for everyone who opens the page, put them in <code>config.json</code> and push:</p>
+    <pre id="f-json"></pre>
+    <button type="button" class="btn ghost" id="f-copy">Copy for config.json</button>
   </section>
 
   <details>
@@ -119,15 +153,54 @@
     const blocks = lines.map((l) => { const v = l.split(','); const o = {}; cols.forEach((c, i) => { o[c] = v[i]; }); return o; })
       .map((b) => ({ ...b, t: new Date(b.start), e: new Date(b.end), cost: Number(b.cost) }))
       .filter((b) => !Number.isNaN(b.t.getTime()) && Number.isFinite(b.cost));
-    render(cfg, blocks);
+    BASE = cfg; BLOCKS = blocks;
+    fillForm(); render(effective(), BLOCKS);
   }
+
+  // Settings: config.json gives the defaults; the form overrides them in this browser.
+  let BASE = {}, BLOCKS = [];
+  const KEY = 'claude-share-tracker-settings';
+  const pad = (n) => String(n).padStart(2, '0');
+  const toInput = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  function saved() { try { return JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { return null; } }
+  function effective() { return { ...BASE, ...(saved() || {}) }; }
+  function offsetIso(d) {
+    const o = -d.getTimezoneOffset(), s = o >= 0 ? '+' : '-', a = Math.abs(o);
+    return `${toInput(d)}:00${s}${pad(Math.floor(a / 60))}:${pad(a % 60)}`;
+  }
+  function fillForm() {
+    const c = effective(), r = new Date(c.weekReset);
+    if (!Number.isNaN(r.getTime())) $('f-reset').value = toInput(r);
+    $('f-limit').value = Number(c.weeklyLimitUsd) > 0 ? c.weeklyLimitUsd : '';
+    $('f-share').value = Number(c.share) > 0 ? Math.round(c.share * 100) : 50;
+    $('f-source').textContent = saved() ? 'Using the values saved in this browser.' : 'Using the defaults from config.json.';
+    const now = effective(), nr = new Date(now.weekReset);
+    $('f-json').textContent = `"weekReset": "${Number.isNaN(nr.getTime()) ? '' : offsetIso(nr)}",\n"weeklyLimitUsd": ${Number(now.weeklyLimitUsd) || 4000},\n"share": ${Number(now.share) || 0.5}`;
+  }
+  $('settings').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const r = new Date($('f-reset').value), limit = Number($('f-limit').value), share = Number($('f-share').value) / 100;
+    if (!$('f-reset').value || Number.isNaN(r.getTime()) || !(limit > 0) || !(share > 0 && share <= 1)) { $('f-msg').textContent = 'Enter a reset date and time, a limit above 0, and a share from 1 to 100 %.'; $('f-msg').className = 'msg error'; return; }
+    try { localStorage.setItem(KEY, JSON.stringify({ weekReset: offsetIso(r), weeklyLimitUsd: limit, share })); } catch {}
+    $('f-msg').textContent = 'Saved. The week now counts from this reset.'; $('f-msg').className = 'msg ok';
+    fillForm(); render(effective(), BLOCKS);
+  });
+  $('f-default').addEventListener('click', () => {
+    try { localStorage.removeItem(KEY); } catch {}
+    $('f-msg').textContent = 'Back to the defaults from config.json.'; $('f-msg').className = 'msg ok';
+    fillForm(); render(effective(), BLOCKS);
+  });
+  $('f-copy').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText($('f-json').textContent); $('f-msg').textContent = 'Copied. Paste it into config.json, then run node track.mjs --push.'; $('f-msg').className = 'msg ok'; }
+    catch { const s = getSelection(), rg = document.createRange(); rg.selectNodeContents($('f-json')); s.removeAllRanges(); s.addRange(rg); }
+  });
 
   function render(cfg, blocks) {
     const limit = Number(cfg.weeklyLimitUsd) > 0 ? Number(cfg.weeklyLimitUsd) : 4000;
     const share = Number(cfg.share) > 0 ? Number(cfg.share) : 0.5;
     const mine = limit * share;
     const reset = new Date(cfg.weekReset);
-    if (Number.isNaN(reset.getTime())) { $('summary').textContent = 'Set "weekReset" in config.json to start the bar.'; return; }
+    if (Number.isNaN(reset.getTime())) { $('summary').textContent = 'Set the weekly reset time under Weekly limit to start the bar.'; return; }
     const now = Date.now();
     const start = reset.getTime() + Math.floor((now - reset.getTime()) / WEEK) * WEEK, end = start + WEEK;
     const inWeek = blocks.filter((b) => b.t.getTime() >= start && b.t.getTime() < end);
